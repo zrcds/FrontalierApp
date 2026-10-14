@@ -16,7 +16,8 @@ public record TrajectoryPoint(DateOnly Date, double Percent, bool Projected);
 public record YearEndProjection(
     double TeleworkDays, double WorkedDays, double Limit,
     int UnloggedDays, int UnloggedTeleworkDays,
-    IReadOnlyList<TrajectoryPoint> Trajectory)
+    IReadOnlyList<TrajectoryPoint> Trajectory,
+    double OfficeMinimumSpare)
 {
     // Turning an unlogged office day into telework adds 1 to the numerator and nothing to
     // the total, so each budget is a count of telework days.
@@ -36,10 +37,33 @@ public record YearEndProjection(
     public bool IsTight => !IsOver && UsualWeekBudget < 0;
     public int  UsualTeleworkDaysToSwap => IsTight ? CeilDays(-UsualWeekBudget) : 0;
 
-    // Extra telework days available on top of the usual week.
-    public double SpareTeleworkDays => Math.Max(0, Math.Floor(UsualWeekBudget * 2) / 2);
+    // Extra telework days available on top of the usual week, without dropping any month
+    // under Ripple's office minimum.
+    public double SpareTeleworkDays =>
+        Math.Max(0, Math.Floor(Math.Min(UsualWeekBudget, OfficeMinimumSpare) * 2) / 2);
 
     private static int CeilDays(double days) => (int)Math.Ceiling(days - 1e-9);
+}
+
+// Ripple's office minimum: at least 10 office days in each calendar month, however many days
+// off the month has. An office day is any day counted as Switzerland, so a day off spent in
+// the office counts. Unlogged weekdays from today on follow the usual week, as in the
+// year-end projection.
+public record OfficeMonth(int Year, int Month, double ToDate, double Logged, int UnloggedOffice, int Unlogged)
+{
+    public const int Minimum = 10;
+
+    public double AtUsualWeek => Logged + UnloggedOffice;
+    public double AtMost      => Logged + Unlogged;
+
+    // Met, or on track at the usual week.
+    public bool IsMet   => AtUsualWeek >= Minimum;
+    // Short even with every remaining unlogged day in the office.
+    public bool IsShort => AtMost < Minimum;
+    public int  MoreDaysNeeded => IsMet ? 0 : (int)Math.Ceiling(Minimum - AtUsualWeek - 1e-9);
+
+    // Usual office days that could turn into telework without falling under the minimum.
+    public double Spare => Math.Max(0, Math.Min(UnloggedOffice, AtUsualWeek - Minimum));
 }
 
 public class TeleworkStats
@@ -357,7 +381,41 @@ public class TeleworkService(IStorageService localStorage, AuthService auth, Sup
         // only the logged part.
         return new YearEndProjection(
             telework - unloggedTelework, worked, new TeleworkStats { HasA1Certificate = _hasA1 }.CompanySSLimit,
-            unlogged, unloggedTelework, trajectory);
+            unlogged, unloggedTelework, trajectory,
+            GetOfficeMonths(year).Sum(m => m.Spare));
+    }
+
+    public IReadOnlyList<OfficeMonth> GetOfficeMonths(int year)
+    {
+        var today  = DateOnly.FromDateTime(DateTime.Today);
+        var byDate = _days.Where(d => d.Date.Year == year)
+            .GroupBy(d => d.Date).ToDictionary(g => g.Key, g => g.First());
+
+        var months = new List<OfficeMonth>();
+        for (int m = 1; m <= 12; m++)
+        {
+            double toDate = 0, logged = 0;
+            int unloggedOffice = 0, unlogged = 0;
+            var last = new DateOnly(year, m, DateTime.DaysInMonth(year, m));
+            for (var d = new DateOnly(year, m, 1); d <= last; d = d.AddDays(1))
+            {
+                if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+                if (byDate.TryGetValue(d, out var day))
+                {
+                    if (day.CountedType != DayType.Switzerland) continue;
+                    double w = day.IsHalfDay ? 0.5 : 1.0;
+                    logged += w;
+                    if (d <= today) toDate += w;
+                }
+                else if (d >= today)
+                {
+                    unlogged++;
+                    if (!_teleworkWeekdays.Contains(d.DayOfWeek)) unloggedOffice++;
+                }
+            }
+            months.Add(new OfficeMonth(year, m, toDate, logged, unloggedOffice, unlogged));
+        }
+        return months;
     }
 
     public int GetRemainingUnloggedWorkdays(int year)

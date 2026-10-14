@@ -32,4 +32,10 @@ public class LangService(IStorageService localStorage)
     private static readonly string[] DaysFr = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
 
     public string DayShort(DayOfWeek day) => (_lang == "fr" ? DaysFr : DaysEn)[(int)day];
+
+    // Hard-coded: WebAssembly may not ship French culture data.
+    private static readonly string[] MonthsEn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    private static readonly string[] MonthsFr = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+    public string MonthShort(int month) => (_lang == "fr" ? MonthsFr : MonthsEn)[month - 1];
 }

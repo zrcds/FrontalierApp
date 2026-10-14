@@ -134,9 +134,9 @@
                     }
                 </svg>
                 <div class="d-flex justify-content-between text-muted" style="font-size:0.7rem;">
-                    <span>@MonthShort(1)</span>
+                    <span>@Lang.MonthShort(1)</span>
                     <span class="text-danger">— @Lang.T("ye_limit", yearEnd.Limit)</span>
-                    <span>@MonthShort(12)</span>
+                    <span>@Lang.MonthShort(12)</span>
                 </div>
             </div>
         </div>
@@ -226,6 +226,35 @@
         </div>
     </div>
 
+    @if (officeMonths != null)
+    {
+        var cur = selectedYear == DateTime.Today.Year ? officeMonths[DateTime.Today.Month - 1] : null;
+        var tone = cur == null ? null : OfficeTone(cur);
+        <div class="card mb-4 @(tone == null ? "" : $"border-{tone}")">
+            <div class="card-body">
+                <h5 class="card-title">@Lang.T("office_title") <span class="small text-muted fw-normal">@Lang.T("office_min", OfficeMonth.Minimum)</span></h5>
+                @if (cur != null)
+                {
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="display-6 fw-bold text-@tone">@cur.ToDate.ToString("0.#") <span class="fs-6 fw-normal text-muted">/ @OfficeMonth.Minimum</span></span>
+                        <div class="flex-grow-1">
+                            <div class="progress" style="height: 12px;">
+                                <div class="progress-bar bg-@tone" style="width: @Pct(cur.ToDate, OfficeMonth.Minimum)%"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="small text-muted mt-2 mb-2">@Lang.MonthShort(cur.Month) · @OfficeDetail(cur)</p>
+                }
+                <div class="d-flex flex-wrap gap-1">
+                    @foreach (var m in officeMonths)
+                    {
+                        <span class="badge fw-semibold @OfficeChip(m)" title="@(IsPast(m) ? null : OfficeDetail(m))">@Lang.MonthShort(m.Month) @OfficeChipValue(m)</span>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+
     <div class="card mb-4">
         <div class="card-body">
             <h5 class="card-title">@Lang.T("card_mis_title")</h5>
@@ -300,6 +329,7 @@
         plannedAsOf = Telework.GetLastFutureLoggedWorkday(selectedYear);
         plannedStats = plannedAsOf.HasValue ? full : null;
         yearEnd = selectedYear == today.Year ? Telework.ProjectYearEnd(selectedYear) : null;
+        officeMonths = Telework.GetOfficeMonths(selectedYear);
     }
 
     private YearEndProjection? yearEnd;
@@ -338,11 +368,28 @@
         return new(Pts(actual), Pts(projected), Y(ye.Limit));
     }
 
-    // Hard-coded: WebAssembly may not ship French culture data.
-    private string MonthShort(int month) => (Lang.Lang == "fr", month) switch
-    {
-        (true, 1) => "janv.", (true, _) => "déc.", (false, 1) => "Jan", _ => "Dec",
-    };
+    // ── Office minimum: 10 office days a month ───────────────────────
+    private IReadOnlyList<OfficeMonth>? officeMonths;
+
+    private static bool IsPast(OfficeMonth m) =>
+        new DateOnly(m.Year, m.Month, DateTime.DaysInMonth(m.Year, m.Month)) < DateOnly.FromDateTime(DateTime.Today);
+
+    private static string OfficeTone(OfficeMonth m) =>
+        m.IsMet || m.ToDate >= OfficeMonth.Minimum ? "success" : m.IsShort ? "danger" : "warning";
+
+    // Past months are filled in; the current and later months are outlined as projections.
+    private static string OfficeChip(OfficeMonth m) => IsPast(m)
+        ? $"bg-{OfficeTone(m)}-subtle text-{OfficeTone(m)}-emphasis"
+        : $"bg-transparent border border-{OfficeTone(m)} text-{OfficeTone(m)}-emphasis";
+
+    private static string OfficeChipValue(OfficeMonth m) =>
+        (IsPast(m) ? m.Logged : m.AtUsualWeek).ToString("0.#");
+
+    private string OfficeDetail(OfficeMonth m) =>
+        m.ToDate >= OfficeMonth.Minimum ? Lang.T("office_done")
+        : m.IsMet                       ? Lang.T("office_ok", m.AtUsualWeek.ToString("0.#"))
+        : !m.IsShort                    ? Lang.T("office_tight", m.MoreDaysNeeded)
+        :                                 Lang.T("office_short", m.AtMost.ToString("0.#"));
 
     // ── Missing days modal ────────────────────────────────────────────
 
