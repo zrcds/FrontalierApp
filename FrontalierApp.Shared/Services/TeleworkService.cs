@@ -138,6 +138,49 @@ public class TeleworkService(IStorageService localStorage, AuthService auth, Sup
 
         _loaded = true;
         await EnsurePublicHolidaysAsync();
+        await EnsureCompanyDays2027Async();
+    }
+
+    // Ripple's 2027 company days off and R&R days for Switzerland (PeopleOps "Switzerland -
+    // Employee Resource Guide", pasted 2026-11-04). Dates that fall on a Swiss public holiday
+    // GetGenevaHolidays already generates (New Year, Easter Monday, Ascension, Whit Monday,
+    // Geneva Fast) are left out. Labour Day (1 May) and National Day (1 Aug) fall on a weekend
+    // in 2027, so Ripple moves them to 30 Apr and 2 Aug; Christmas Day is observed on 27 Dec.
+    private static readonly (string date, DayType type)[] CompanyDays2027 =
+    [
+        ("2027-03-12", DayType.RnR),
+        ("2027-03-26", DayType.CompanyHoliday),   // Good Friday
+        ("2027-04-30", DayType.CompanyHoliday),   // Labour Day (observed)
+        ("2027-05-14", DayType.RnR),
+        ("2027-06-18", DayType.CompanyHoliday),   // Juneteenth
+        ("2027-07-23", DayType.RnR),
+        ("2027-08-02", DayType.CompanyHoliday),   // National Day (observed)
+        ("2027-09-17", DayType.RnR),
+        ("2027-12-24", DayType.CompanyHoliday),   // Christmas Eve
+        ("2027-12-27", DayType.CompanyHoliday),   // Christmas Day (observed)
+        ("2027-12-28", DayType.CompanyHoliday), ("2027-12-29", DayType.CompanyHoliday),
+        ("2027-12-30", DayType.CompanyHoliday), ("2027-12-31", DayType.CompanyHoliday),  // PTO week
+    ];
+
+    // Added once per device (flag in localStorage) so a day the user later deletes in Settings
+    // does not come back. Never touches a date that already has an entry.
+    private async Task EnsureCompanyDays2027Async()
+    {
+        const string seededKey = "company_days_2027_seeded";
+        if (await localStorage.GetItemAsync<bool>(seededKey)) return;
+
+        var toUpsert = new List<WorkDay>();
+        foreach (var (date, type) in CompanyDays2027)
+        {
+            var d = DateOnly.ParseExact(date, "yyyy-MM-dd", null);
+            if (_days.Any(x => x.Date == d)) continue;
+            var day = new WorkDay { Date = d, Type = type };
+            _days.Add(day);
+            toUpsert.Add(day);
+        }
+        if (toUpsert.Count > 0)
+            await supabase.UpsertRangeAsync(toUpsert);
+        await localStorage.SetItemAsync(seededKey, true);
     }
 
     private async Task EnsurePublicHolidaysAsync()
