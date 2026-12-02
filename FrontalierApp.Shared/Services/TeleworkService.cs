@@ -47,7 +47,8 @@ public record YearEndProjection(
 
 // Ripple's office minimum: at least 10 office days in each calendar month, however many days
 // off the month has. An office day is any day counted as Switzerland, so a day off spent in
-// the office counts. Unlogged weekdays from today on follow the usual week, as in the
+// the office counts. A Mission day counts too: Ripple treats it as an office day when scanned
+// at any Ripple office, and the app assumes that by default (user, 2026-12-02). Unlogged weekdays from today on follow the usual week, as in the
 // year-end projection.
 public record OfficeMonth(int Year, int Month, double ToDate, double Logged, int UnloggedOffice, int Unlogged)
 {
@@ -445,7 +446,7 @@ public class TeleworkService(IStorageService localStorage, AuthService auth, Sup
                 if (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
                 if (byDate.TryGetValue(d, out var day))
                 {
-                    if (day.CountedType != DayType.Switzerland) continue;
+                    if (day.CountedType is not (DayType.Switzerland or DayType.MissionAbroad)) continue;
                     double w = day.IsHalfDay ? 0.5 : 1.0;
                     logged += w;
                     if (d <= today) toDate += w;
